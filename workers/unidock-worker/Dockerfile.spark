@@ -1,0 +1,48 @@
+# DGX Spark (ARM64 / Grace Blackwell GB10, CUDA 12.9/13.0, sm_121) Uni-Dock GPU Worker
+FROM nvcr.io/nvidia/pytorch:25.02-py3
+
+WORKDIR /app
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    TORCH_CUDA_ARCH_LIST="12.1" \
+    CUDA_ARCH="sm_121" \
+    CUDA_HOME="/usr/local/cuda-12.9" \
+    PORT="8002" \
+    HARDWARE_PROFILE="spark" \
+    MAX_BATCH_SIZE="10000" \
+    SEARCH_MODE="balance"
+
+# OpenJDK (for P2Rank cavity detection) and build utilities
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    openjdk-17-jre-headless \
+    curl \
+    ca-certificates \
+    cmake \
+    ninja-build \
+    libboost-all-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Micromamba / Conda packages for Uni-Dock, RDKit, PDBFixer, Meeko, and GPU conformers
+RUN pip install --no-cache-dir \
+    fastapi \
+    "uvicorn[standard]" \
+    pydantic \
+    httpx \
+    numpy \
+    scipy \
+    rdkit \
+    meeko \
+    dimorphite-dl \
+    pdbfixer \
+    nvmolkit
+
+# Install Uni-Dock binary / wheel (ARM64 CUDA 12.9+ sm_121 compatible build if provided via wheelhouse)
+RUN pip install --no-cache-dir unidock || true
+
+COPY prep_pipeline.py /app/prep_pipeline.py
+COPY mock_server.py /app/mock_server.py
+COPY server.py /app/server.py
+
+EXPOSE 8002
+CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8002"]

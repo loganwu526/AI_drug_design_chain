@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+
+# Secrets & Environment
+.env
+*.env.local
+
+# Runtime Data & Databases
+data/pipeline/
+data/refdata/
+*.db
+*.db-wal
+*.db-shm
+*.duckdb
+*.duckdb.wal
+*.parquet
+*.log
+
+# Binaries & Local Caches
+bin/*.exe
+services/*/data/*.db
+services/docking-studio/data/work/
+services/docking-studio/data/runs/
+services/docking-studio/data/targets/*_*_*.pdb
+services/docking-studio/data/targets/*_*_*.pdbqt

@@ -1,0 +1,141 @@
+http:
+  middlewares:
+    chain-forward-auth:
+      forwardAuth:
+        address: "http://auth-middleware:8070/auth/verify"
+        trustForwardHeader: true
+        authResponseHeaders:
+          - "X-Chain-User-Id"
+          - "X-Chain-Role"
+
+    strip-api-ag2:
+      stripPrefix:
+        prefixes:
+          - "/api/ag2"
+
+    strip-legacy-ag2:
+      stripPrefix:
+        prefixes:
+          - "/legacy/ag2"
+
+    strip-api-docking:
+      stripPrefix:
+        prefixes:
+          - "/api/docking"
+
+    strip-legacy-docking:
+      stripPrefix:
+        prefixes:
+          - "/legacy/docking"
+
+    strip-legacy-ddi:
+      stripPrefix:
+        prefixes:
+          - "/legacy/ddi"
+
+  routers:
+    chain-api:
+      rule: "PathPrefix(`/api/chain`)"
+      entryPoints:
+        - web
+      middlewares:
+        - chain-forward-auth
+      service: orchestrator-api
+      priority: 100
+
+    auth-api:
+      rule: "PathPrefix(`/auth`)"
+      entryPoints:
+        - web
+      service: auth-middleware
+      priority: 95
+
+    ag2-api:
+      rule: "PathPrefix(`/api/ag2`)"
+      entryPoints:
+        - web
+      middlewares:
+        - strip-api-ag2
+      service: alphagenome2-api
+      priority: 90
+
+    ag2-legacy:
+      rule: "PathPrefix(`/legacy/ag2`)"
+      entryPoints:
+        - web
+      middlewares:
+        - strip-legacy-ag2
+      service: alphagenome2-api
+      priority: 90
+
+    docking-api:
+      rule: "PathPrefix(`/api/docking`)"
+      entryPoints:
+        - web
+      middlewares:
+        - strip-api-docking
+      service: docking-studio
+      priority: 90
+
+    docking-legacy:
+      rule: "PathPrefix(`/legacy/docking`)"
+      entryPoints:
+        - web
+      middlewares:
+        - strip-legacy-docking
+      service: docking-studio
+      priority: 90
+
+    ddi-api:
+      rule: "PathPrefix(`/api/ddi`)"
+      entryPoints:
+        - web
+      service: ddi-graphrag
+      priority: 90
+
+    ddi-legacy:
+      rule: "PathPrefix(`/legacy/ddi`)"
+      entryPoints:
+        - web
+      middlewares:
+        - strip-legacy-ddi
+      service: ddi-graphrag
+      priority: 90
+
+    frontend-root:
+      rule: "PathPrefix(`/`)"
+      entryPoints:
+        - web
+      service: frontend
+      priority: 1
+
+  services:
+    frontend:
+      loadBalancer:
+        servers:
+          - url: "http://frontend:80"
+
+    auth-middleware:
+      loadBalancer:
+        servers:
+          - url: "http://auth-middleware:8070"
+
+    orchestrator-api:
+      loadBalancer:
+        servers:
+          - url: "http://orchestrator-api:8010"
+
+    alphagenome2-api:
+      loadBalancer:
+        servers:
+          - url: "http://alphagenome2-api:8000"
+
+    docking-studio:
+      loadBalancer:
+        servers:
+          - url: "http://docking-studio:8088"
+
+    ddi-graphrag:
+      loadBalancer:
+        servers:
+          - url: "http://ddi-graphrag:8000"

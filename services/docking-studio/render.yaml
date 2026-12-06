@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: ai-docking-platform
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: EXECUTION_MODE
+        value: local
+      - key: WEBUI_ACCESS_TOKEN
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: NGC_API_KEY
+        sync: false
+      - key: LOCAL_LLM_BASE_URL
+        sync: false
+      - key: LOCAL_LLM_MODEL
+        value: gemma4:e4b
+      - key: LOCAL_LLM_API_KEY
+        sync: false
+    # 若升級至 Starter 以上方案，可取消以下註解掛載永久磁碟保存歷史實驗紀錄：
+    # disk:
+    #   name: aidocking-runs-disk
+    #   mountPath: /app/data/runs
+    #   sizeGB: 1

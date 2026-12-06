@@ -1,0 +1,33 @@
+services:
+  platform-api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.worker
+    container_name: bionemo-platform-api
+    ports:
+      - "8088:8088"
+    env_file:
+      - ../.env
+    volumes:
+      - ..:/workspace
+    working_dir: /workspace
+    command: ["python", "cli.py", "serve", "--host", "0.0.0.0", "--port", "8088"]
+
+  worker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.worker
+    container_name: bionemo-chemistry-worker
+    env_file:
+      - ../.env
+    volumes:
+      - ..:/workspace
+    working_dir: /workspace
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    command: ["python", "cli.py", "status"]

@@ -1,0 +1,82 @@
+x-offline-env: &offline-env
+  HF_HUB_OFFLINE: "1"
+  TRANSFORMERS_OFFLINE: "1"
+  HF_DATASETS_OFFLINE: "1"
+  PIP_NO_INDEX: "1"
+
+services:
+  orchestrator-api:
+    environment:
+      HARDWARE_PROFILE: "phase1-mock"
+      EXECUTION_BACKEND: "http_workers"
+    depends_on:
+      - cellgemma-vllm
+      - boltz2-worker
+      - unidock-worker
+      - admet-txgemma-worker
+      - aizynth-worker
+
+  cellgemma-vllm:
+    build:
+      context: ../workers/cellgemma-vllm
+      dockerfile: Dockerfile.mock
+    container_name: chain-cellgemma-mock
+    restart: unless-stopped
+    environment:
+      <<: *offline-env
+      PORT: "8000"
+      WORKER_MODE: "mock"
+    networks:
+      - internal_net
+
+  boltz2-worker:
+    build:
+      context: ../workers/boltz2-worker
+      dockerfile: Dockerfile.mock
+    container_name: chain-boltz2-mock
+    restart: unless-stopped
+    environment:
+      <<: *offline-env
+      PORT: "8001"
+      WORKER_MODE: "mock"
+    networks:
+      - internal_net
+
+  unidock-worker:
+    build:
+      context: ../workers/unidock-worker
+      dockerfile: Dockerfile.mock
+    container_name: chain-unidock-mock
+    restart: unless-stopped
+    environment:
+      <<: *offline-env
+      PORT: "8002"
+      WORKER_MODE: "mock"
+    networks:
+      - internal_net
+
+  admet-txgemma-worker:
+    build:
+      context: ../workers/admet-txgemma-worker
+      dockerfile: Dockerfile.mock
+    container_name: chain-admet-txgemma-mock
+    restart: unless-stopped
+    environment:
+      <<: *offline-env
+      PORT: "8003"
+      WORKER_MODE: "mock"
+    networks:
+      - internal_net
+
+  aizynth-worker:
+    build:
+      context: ../workers/aizynth-worker
+      dockerfile: Dockerfile.mock
+    container_name: chain-aizynth-mock
+    restart: unless-stopped
+    environment:
+      <<: *offline-env
+      PORT: "8004"
+      WORKER_MODE: "mock"
+    networks:
+      - internal_net

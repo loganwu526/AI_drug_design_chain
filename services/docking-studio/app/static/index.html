@@ -1,0 +1,1014 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Anthropic Claude × NVIDIA BioNeMo 藥物開發整合平台</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">CLAUDE × BIONEMO</div>
+      <div>
+        <h1>Open-Source Drug Discovery Workbench</h1>
+        <p class="subtitle">CovDocker · AutoDock Vina · REINVENT4 / MolMIM · ADMET-AI / RDKit · OpenMM · OpenFE FEP</p>
+      </div>
+    </div>
+    <div class="topbar-controls">
+      <div class="pill-status" id="status-badges">
+        <span class="badge" id="badge-bionemo">BioNeMo: Checking...</span>
+        <span class="badge" id="badge-claude">Claude: Checking...</span>
+      </div>
+      <div class="history-control">
+        <select id="run-history-select" class="select-input" title="載入歷史實驗報告">
+          <option value="">歷史實驗紀錄 (載入中...)</option>
+        </select>
+        <button id="btn-refresh-runs" type="button" class="btn-secondary" title="重新整理歷史清單">↻</button>
+      </div>
+      <select id="execution-mode" class="select-input" title="Execution Backend">
+        <option value="local">Execution: Local Windows</option>
+        <option value="docker">Execution: Docker / WSL2</option>
+        <option value="remote_hpc">Execution: Remote HPC (Slurm)</option>
+      </select>
+      <button id="btn-run-pipeline" type="button" class="btn-primary">執行完整 5 階段管線</button>
+      <button id="btn-reset-token" type="button" class="btn-secondary" title="清除本機存取密碼並登出">重設 Token</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- Left Config Sidebar -->
+    <aside class="sidebar">
+      <section class="card">
+        <h2>目標靶點與管線設定</h2>
+        <label class="field">
+          <span>Target Preset 靶點預設</span>
+          <select id="target-preset">
+            <option value="KRAS-G12C">KRAS G12C (PDB: 6OIM · CovDocker CYS12)</option>
+            <option value="EGFR-T790M">EGFR T790M (PDB: 4I24 · CovDocker CYS797)</option>
+            <option value="SARS-COV-2-MPRO">SARS-CoV-2 Mpro (PDB: 6LU7 · CovDocker CYS145)</option>
+            <option value="BCR-ABL">BCR-ABL Kinase (PDB: 2HYY · Non-Covalent)</option>
+          </select>
+        </label>
+
+        <!-- 1A. RCSB / AlphaFold 線上結構抓取 -->
+        <div class="sidebar-subpanel">
+          <div class="subpanel-title">線上結構抓取 (RCSB / AlphaFold)</div>
+          <div class="inline-row">
+            <select id="fetch-target-source" class="select-input" title="選擇結構資料庫來源">
+              <option value="rcsb">RCSB PDB</option>
+              <option value="alphafold">AlphaFold UniProt</option>
+            </select>
+            <input id="fetch-target-id" type="text" placeholder="PDB (6OIM) / UniProt (P01116)" />
+          </div>
+          <div class="inline-actions">
+            <button id="btn-fetch-target" type="button" class="btn-secondary btn-xs">線上抓取結構</button>
+            <span id="fetch-target-status" class="muted-label"></span>
+          </div>
+        </div>
+
+        <!-- 1B. PubChem 藥名查 SMILES -->
+        <div class="sidebar-subpanel">
+          <div class="subpanel-title">PubChem 藥名查 SMILES</div>
+          <div class="inline-row">
+            <input id="pubchem-query" type="text" placeholder="輸入藥名 (如 Sotorasib)" />
+            <button id="btn-pubchem-lookup" type="button" class="btn-secondary btn-xs">查 SMILES</button>
+          </div>
+          <div id="pubchem-status" class="muted-label" style="margin-top: 4px;"></div>
+        </div>
+
+        <label class="field">
+          <span>Seed SMILES 起始分子骨架</span>
+          <textarea id="seed-smiles" rows="3">C=CC(=O)N1CCN(c2nc(=O)n3cc(C)c(c4c(O)cccc4)cc3n2)CC1</textarea>
+        </label>
+
+        <!-- 1C. Ligand Prep (pH 7.4) & 2D 結構預覽 -->
+        <div class="sidebar-subpanel">
+          <div class="inline-actions">
+            <button id="btn-prep-ligand" type="button" class="btn-secondary btn-xs">Ligand Prep (pH 7.4)</button>
+            <button id="btn-preview-seed-svg" type="button" class="btn-secondary btn-xs">預覽 2D</button>
+            <label class="inline-check"><input type="checkbox" id="chk-prep-stereoisomers" /> 立體異構</label>
+          </div>
+          <div id="seed-prep-preview" class="prep-preview hidden">
+            <div id="seed-svg-box" class="seed-svg-box"></div>
+            <div id="seed-prep-info" class="prep-info"></div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <label class="field">
+            <span>Covalent Residue</span>
+            <input id="cov-residue" type="text" value="CYS12" placeholder="CYS12 或空白" />
+          </label>
+          <label class="field">
+            <span>PDB ID</span>
+            <input id="pdb-id" type="text" value="6OIM" />
+          </label>
+        </div>
+
+        <!-- 1D. Receptor Prep 清理預覽 -->
+        <div class="sidebar-subpanel">
+          <div class="inline-actions">
+            <button id="btn-prep-receptor" type="button" class="btn-secondary btn-xs">Receptor Prep 清理預覽</button>
+          </div>
+          <div id="receptor-prep-panel" class="prep-preview hidden">
+            <div class="grid-2" style="margin-bottom: 6px;">
+              <label class="field" style="margin-bottom: 0;">
+                <span>保留鏈 (逗號分隔，空白=全留)</span>
+                <input id="prep-rec-chains" type="text" placeholder="例如 A 或 A,B" />
+              </label>
+              <label class="field" style="margin-bottom: 0;">
+                <span>保留距離内水分子 (Å)</span>
+                <input id="prep-rec-water-dist" type="number" min="0" max="10" step="0.5" value="0" />
+              </label>
+            </div>
+            <div class="checkbox-row" style="margin-bottom: 6px;">
+              <label><input type="checkbox" id="prep-rec-keep-metals" checked /> 保留金屬離子</label>
+              <label><input type="checkbox" id="prep-rec-remove-ligands" checked /> 移除共結晶配體</label>
+            </div>
+            <div id="receptor-prep-info" class="prep-info"></div>
+            <div class="inline-actions" style="margin-top: 6px;">
+              <button id="btn-prep-receptor-apply" type="button" class="btn-primary btn-xs">清洗並儲存為靶點</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="applied-pocket-badge" class="applied-pocket-badge hidden"></div>
+        <div class="grid-2">
+          <label class="field">
+            <span>生成策略 (Module 2)</span>
+            <select id="gen-mode">
+              <option value="scaffold_hopping">Scaffold Hopping (骨架躍遷)</option>
+              <option value="r_group">R-Group Decoration (R 基團修飾)</option>
+              <option value="covalent_focused">Covalent Warhead (共價彈頭)</option>
+              <option value="linker">Linker / BRICS (片段重組)</option>
+              <option value="bionemo_molmim">BioNeMo MolMIM (生成式模型)</option>
+              <option value="de_novo">De Novo (全新生成)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>生成數量 (1–30)</span>
+            <input id="num-candidates" type="number" min="1" max="30" value="6" />
+          </label>
+        </div>
+        <div class="grid-2">
+          <label class="field">
+            <span>ADME 門檻 (0–100)</span>
+            <input id="adme-min" type="number" min="0" max="100" value="45" />
+          </label>
+          <label class="field">
+            <span>最低 ESOL LogS</span>
+            <input id="min-esol-logs" type="number" step="0.5" min="-12" max="2" value="-6.5" />
+          </label>
+        </div>
+        <div class="grid-2">
+          <label class="field">
+            <span>MD 時長 (1–500 ns)</span>
+            <input id="md-duration" type="number" min="1" max="500" value="50" />
+          </label>
+          <label class="field">
+            <span>MD / FEP Top-K</span>
+            <input id="md-top-k" type="number" min="1" max="10" value="3" />
+          </label>
+        </div>
+        <div class="field">
+          <span>對接引擎 (Module 1)</span>
+          <div class="checkbox-row">
+            <label><input type="checkbox" id="chk-covdocker" checked /> CovDocker</label>
+            <label><input type="checkbox" id="chk-autodock" checked /> AutoDock Vina</label>
+            <label><input type="checkbox" id="chk-diffdock" /> BioNeMo DiffDock</label>
+          </div>
+        </div>
+        <div class="field">
+          <span>協作與分析選項</span>
+          <div class="checkbox-row">
+            <label><input type="checkbox" id="chk-bionemo-nim" checked /> BioNeMo NIM</label>
+            <label><input type="checkbox" id="chk-claude-analysis" checked /> AI SAR 判讀</label>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>執行環境能力偵測</h2>
+        <div id="capability-list" class="cap-list">Loading...</div>
+      </section>
+    </aside>
+
+    <!-- Center Workspace -->
+    <section class="workspace">
+      <div id="status-banner" class="status-banner hidden" role="alert">
+        <span id="status-banner-text"></span>
+        <button id="status-banner-close" type="button" class="banner-close" aria-label="關閉訊息">×</button>
+      </div>
+
+      <!-- Async Pipeline Job Progress Panel -->
+      <div id="pipeline-progress-panel" class="job-progress-panel hidden" role="status" aria-live="polite">
+        <div class="job-progress-head">
+          <div class="job-progress-title">
+            <span class="job-spinner" id="job-spinner" aria-hidden="true"></span>
+            <strong id="job-stage-label">準備啟動 5 階段管線...</strong>
+            <span id="job-message-text" class="muted-label">已排入運算佇列</span>
+          </div>
+          <div class="job-progress-actions">
+            <span id="job-progress-pct" class="job-pct-badge">0%</span>
+            <button id="btn-cancel-job" type="button" class="btn-danger btn-xs">取消運算</button>
+          </div>
+        </div>
+        <div class="job-progress-track">
+          <div id="job-progress-fill" class="job-progress-fill" style="width: 0%"></div>
+        </div>
+        <div class="job-stage-steps" id="job-stage-steps">
+          <span class="stage-step" data-step="1">1. 骨架生成</span>
+          <span class="stage-step" data-step="2">2. ADME 篩選</span>
+          <span class="stage-step" data-step="3">3. 分子對接</span>
+          <span class="stage-step" data-step="4">4. MD 動力學</span>
+          <span class="stage-step" data-step="5">5. 自由能 &amp; SAR</span>
+        </div>
+      </div>
+
+      <!-- 5-Stage Funnel Bar -->
+      <div class="funnel-grid">
+        <div class="funnel-step">
+          <span class="step-num">2. Skeleton Gen</span>
+          <strong id="kpi-generated">-</strong>
+          <small>REINVENT4 / MolMIM</small>
+        </div>
+        <div class="funnel-step">
+          <span class="step-num">3. Solubility & ADME</span>
+          <strong id="kpi-adme">-</strong>
+          <small>ADMET-AI / ESOL</small>
+        </div>
+        <div class="funnel-step">
+          <span class="step-num">1. Docking</span>
+          <strong id="kpi-docked">-</strong>
+          <small>CovDocker / Vina</small>
+        </div>
+        <div class="funnel-step">
+          <span class="step-num">4. MD Simulation</span>
+          <strong id="kpi-md">-</strong>
+          <small>OpenMM / GROMACS</small>
+        </div>
+        <div class="funnel-step">
+          <span class="step-num">5. Free Energy</span>
+          <strong id="kpi-fep">-</strong>
+          <small>OpenFE / MM-GBSA</small>
+        </div>
+      </div>
+
+      <!-- Tabs -->
+      <div class="tabs">
+        <button type="button" class="tab-btn active" data-tab="tab-overview">綜合先導化合物排名</button>
+        <button type="button" class="tab-btn" data-tab="tab-docking">1. 分子對接 &amp; 3D 口袋</button>
+        <button type="button" class="tab-btn" data-tab="tab-gen-adme">2. 骨架生成 &amp; 3. 溶解度/ADME</button>
+        <button type="button" class="tab-btn" data-tab="tab-md-fep">4. MD 軌跡 &amp; 5. 自由能計算</button>
+        <button type="button" class="tab-btn" data-tab="tab-scripts">Docker / Slurm 部署腳本</button>
+        <button type="button" class="tab-btn" data-tab="tab-pocket-pharma">6. 口袋探測 &amp; 3D 藥效團</button>
+        <button type="button" class="tab-btn" data-tab="tab-virtual-screen">7. 化合物庫虛擬篩選 (SDF/CSV)</button>
+        <button type="button" class="tab-btn" data-tab="tab-biologics">8. 生物製劑 / 抗體開發 (Biologics)</button>
+      </div>
+
+      <!-- Tab 1: Overview -->
+      <div id="tab-overview" class="tab-panel active">
+        <div class="card">
+          <div class="card-head">
+            <div class="head-title-group">
+              <h3>Lead Ranking 先導化合物綜合排序</h3>
+              <span id="run-meta-label" class="muted-label"></span>
+            </div>
+            <div class="head-actions">
+              <button id="btn-export-html" type="button" class="btn-secondary btn-xs" disabled>匯出 HTML 報告</button>
+              <button id="btn-export-pymol" type="button" class="btn-secondary btn-xs" disabled>匯出 PyMOL (.pml)</button>
+              <button id="btn-delete-run" type="button" class="btn-danger btn-xs" disabled>刪除目前紀錄</button>
+            </div>
+          </div>
+
+          <!-- 自訂 MPO 權重滑桿 -->
+          <div class="mpo-panel">
+            <div class="mpo-head">
+              <span class="subpanel-title">自訂 MPO 多參數優化權重</span>
+              <div class="head-actions">
+                <button id="btn-mpo-reset" type="button" class="btn-secondary btn-xs">重設預設</button>
+                <button id="btn-mpo-rerank" type="button" class="btn-primary btn-xs">依 MPO 權重重排</button>
+              </div>
+            </div>
+            <div class="mpo-sliders-grid">
+              <label class="mpo-slider-item">
+                <span>Affinity: <strong id="mpo-val-affinity">40</strong></span>
+                <input id="mpo-w-affinity" type="range" min="0" max="100" step="5" value="40" />
+              </label>
+              <label class="mpo-slider-item">
+                <span>ADME: <strong id="mpo-val-adme">25</strong></span>
+                <input id="mpo-w-adme" type="range" min="0" max="100" step="5" value="25" />
+              </label>
+              <label class="mpo-slider-item">
+                <span>MD: <strong id="mpo-val-md">20</strong></span>
+                <input id="mpo-w-md" type="range" min="0" max="100" step="5" value="20" />
+              </label>
+              <label class="mpo-slider-item">
+                <span>Solubility: <strong id="mpo-val-solubility">5</strong></span>
+                <input id="mpo-w-solubility" type="range" min="0" max="100" step="5" value="5" />
+              </label>
+              <label class="mpo-slider-item">
+                <span>BBB: <strong id="mpo-val-bbb">5</strong></span>
+                <input id="mpo-w-bbb" type="range" min="0" max="100" step="5" value="5" />
+              </label>
+              <label class="mpo-slider-item">
+                <span>hERG Safety: <strong id="mpo-val-herg">5</strong></span>
+                <input id="mpo-w-herg" type="range" min="0" max="100" step="5" value="5" />
+              </label>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table id="lead-table">
+              <thead>
+                <tr>
+                  <th>Rank</th>
+                  <th>Mol ID</th>
+                  <th>2D 結構</th>
+                  <th>Warhead</th>
+                  <th>CovDocker (kcal/mol)</th>
+                  <th>AutoDock (kcal/mol)</th>
+                  <th>ADME / ESOL LogS</th>
+                  <th>MD Lig RMSD</th>
+                  <th>ΔG FEP (kcal/mol)</th>
+                  <th>Pred Kd (nM)</th>
+                  <th>k_inact/K_I</th>
+                  <th>Score / MPO</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Anthropic Claude SAR 綜合科學判讀</h3>
+          <div id="claude-sar-box" class="sar-box">尚無載入的實驗報告。請在左側確認靶點與參數後，點擊右上角「執行完整 5 階段管線」，或從上方「歷史實驗紀錄」載入先前記錄。</div>
+        </div>
+
+        <!-- SAR R-Group 矩陣 & MMP 變化表 -->
+        <div class="card">
+          <div class="card-head">
+            <div class="head-title-group">
+              <h3>SAR R-Group 矩陣 &amp; MMP 變化表</h3>
+              <span id="sar-mmp-status" class="muted-label">從目前先導與生成分子自動推斷共同核心並分析置換效應</span>
+            </div>
+            <div class="head-actions">
+              <input id="sar-core-smiles" type="text" class="compact-input" placeholder="選填 Core SMILES/SMARTS" />
+              <button id="btn-run-sar-mmp" type="button" class="btn-primary btn-xs">執行 R-Group &amp; MMP 分析</button>
+            </div>
+          </div>
+          <div id="sar-mmp-results" class="hidden">
+            <div class="sar-core-bar">
+              <div id="sar-core-svg" class="mol-thumb-box"></div>
+              <div id="sar-core-meta" class="metrics-strip" style="margin-top: 0;"></div>
+            </div>
+            <div class="grid-2-wide" style="margin-top: 10px;">
+              <div>
+                <h4 class="subcard-title">R-Group 取代基矩陣</h4>
+                <div class="table-wrap">
+                  <table id="sar-rgroup-table">
+                    <thead><tr><th>Mol ID</th><th>R1</th><th>ΔG FEP</th><th>ADME</th></tr></thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+              </div>
+              <div>
+                <h4 class="subcard-title">Matched Molecular Pairs (MMP ΔΔG / ΔLogS)</h4>
+                <div class="table-wrap">
+                  <table id="sar-mmp-table">
+                    <thead><tr><th>配對 (A → B)</th><th>置換 (R_A &gt;&gt; R_B)</th><th>ΔΔG FEP</th><th>ΔLogS</th><th>ΔADME</th></tr></thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 跨次實驗 Run 比較 -->
+        <div class="card">
+          <div class="card-head">
+            <h3>跨次實驗 Run 比較</h3>
+            <div class="head-actions">
+              <select id="compare-run-a" class="select-input compact-select" title="選擇實驗 Run A"></select>
+              <span class="muted-label">vs</span>
+              <select id="compare-run-b" class="select-input compact-select" title="選擇實驗 Run B"></select>
+              <button id="btn-compare-runs" type="button" class="btn-secondary btn-xs">比較兩次實驗</button>
+            </div>
+          </div>
+          <div id="run-compare-result" class="muted-label">請選擇兩個已保存的實驗 Run 點擊「比較兩次實驗」查看分數與漏斗差異。</div>
+        </div>
+      </div>
+
+      <!-- Tab 2: Docking 3D & 2D Interaction Diagram -->
+      <div id="tab-docking" class="tab-panel">
+        <div class="grid-2-wide">
+          <div class="card">
+            <div class="card-head">
+              <div class="head-title-group">
+                <h3>3D 受體口袋與配體對接視圖</h3>
+                <span id="viewer-engine-badge" class="cap-tag">3Dmol.js 初始化中</span>
+              </div>
+              <div class="head-actions">
+                <select id="pose-selector" class="select-input"></select>
+                <button id="btn-reset-view" type="button" class="btn-secondary">重置視角</button>
+              </div>
+            </div>
+            <div class="viewer-toolbar">
+              <label><input type="checkbox" id="chk-3d-cartoon" checked /> 蛋白質緞帶 (Cartoon)</label>
+              <label><input type="checkbox" id="chk-3d-surface" checked /> 結合口袋表面 (Surface)</label>
+              <label><input type="checkbox" id="chk-3d-sticks" checked /> 配體 Stick 棒狀</label>
+              <label><input type="checkbox" id="chk-3d-labels" checked /> 共價鍵 &amp; 關鍵殘基標註</label>
+              <label><input type="checkbox" id="chk-3d-pockets" checked /> 顯示偵測口袋球體</label>
+              <button id="btn-toggle-renderer" type="button" class="btn-secondary btn-xs" title="在 3Dmol.js WebGL 與離線 HTML5 Canvas 間切換">切換 Canvas</button>
+            </div>
+            <!-- 多 Pose 3D 疊合比較 -->
+            <div id="pose-overlay-bar" class="pose-overlay-bar hidden">
+              <span class="muted-label">多 Pose 疊合比較：</span>
+              <div id="pose-overlay-list" class="pose-overlay-list"></div>
+              <button id="btn-clear-pose-overlay" type="button" class="btn-secondary btn-xs">單一 Pose 模式</button>
+            </div>
+            <div class="canvas-wrap">
+              <div id="viewer-3dmol" class="viewer-3dmol hidden"></div>
+              <canvas id="viewer-3d" width="560" height="360"></canvas>
+              <div id="viewer-3d-tooltip" class="canvas-tooltip hidden"></div>
+            </div>
+            <div class="legend-3d">
+              <span class="dot elem-c"></span> C
+              <span class="dot elem-n"></span> N
+              <span class="dot elem-o"></span> O
+              <span class="dot elem-s"></span> S
+              <span class="dot elem-f"></span> F
+              <span class="dot elem-cl"></span> Cl
+              <span class="dot elem-br"></span> Br
+              <span class="dot cys"></span> Cys/親核殘基
+              <span class="dot cov"></span> 共價鍵 (~1.82 Å)
+              <span class="hint-3d">左鍵旋轉 · Shift/右鍵平移 · 滾輪縮放</span>
+            </div>
+          </div>
+          <div class="card">
+            <h3>對接打分與交互作用拆解</h3>
+            <div id="docking-details" class="details-panel">尚未載入對接構型。</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="head-title-group">
+              <h3>Discovery Studio 2D 配體-殘基交互作用平面圖</h3>
+              <span id="interaction-2d-status" class="muted-label">選擇任一對接 Pose 將自動分析並繪製 2D 交互作用圖</span>
+            </div>
+            <button id="btn-refresh-2d" type="button" class="btn-secondary btn-xs">重新分析 2D 圖</button>
+          </div>
+          <div id="interaction-2d-summary" class="metrics-strip"></div>
+          <div id="interaction-2d-wrap" class="svg-2d-wrap">
+            <div class="empty-placeholder">尚未載入 2D 配體-殘基交互作用圖。請先執行管線或從上方歷史紀錄載入對接構型。</div>
+          </div>
+          <div class="legend-2d">
+            <span class="legend-item"><span class="dash-sample cov"></span> 共價鍵 (Covalent)</span>
+            <span class="legend-item"><span class="dash-sample hbond"></span> 氫鍵 (H-Bond)</span>
+            <span class="legend-item"><span class="dash-sample salt"></span> 鹽橋 (Salt Bridge)</span>
+            <span class="legend-item"><span class="dash-sample pi"></span> π-π 堆積 (Pi-Stacking)</span>
+            <span class="legend-item"><span class="dash-sample halogen"></span> 鹵鍵 (Halogen)</span>
+            <span class="legend-item"><span class="dash-sample hydro"></span> 疏水接觸 (Hydrophobic)</span>
+          </div>
+        </div>
+
+        <!-- 共結晶 Redocking RMSD 驗證 -->
+        <div class="card">
+          <div class="card-head">
+            <div class="head-title-group">
+              <h3>共結晶配體 Redocking RMSD 基準驗證</h3>
+              <span class="muted-label">AutoDock Vina 非共價重對接並計算實空間對稱 RMSD（綠燈 &lt; 2.0 Å · 黃燈 ≤ 3.0 Å · 紅燈 &gt; 3.0 Å）</span>
+            </div>
+            <div class="head-actions">
+              <input id="redock-pdb-id" type="text" value="6OIM" class="compact-input" style="width: 96px;" placeholder="PDB ID" title="PDB ID" />
+              <input id="redock-ligand-resname" type="text" class="compact-input" style="width: 120px;" placeholder="配體殘基名 (選填)" title="如 MOV, STI" />
+              <button id="btn-run-redock" type="button" class="btn-primary btn-xs">Redocking 驗證</button>
+              <button id="btn-redock-view-3d" type="button" class="btn-secondary btn-xs" disabled>於 3D 視窗疊合顯示</button>
+            </div>
+          </div>
+          <div id="redock-result-box" class="muted-label">輸入 PDB ID（預設 6OIM）後點擊「Redocking 驗證」，可驗證對接引擎對已知共結晶姿勢的還原準確度。</div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Generative & ADME -->
+      <div id="tab-gen-adme" class="tab-panel">
+        <div class="grid-2-wide">
+          <div class="card">
+            <h3>Module 2: 骨架生成與類藥性 (QED / SA Score)</h3>
+            <div class="table-wrap">
+              <table id="gen-table">
+                <thead>
+                  <tr><th>ID</th><th>2D 結構</th><th>Engine / Mode</th><th>Warhead</th><th>QED</th><th>SA</th><th>Sim</th><th>SMILES</th></tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head">
+              <h3>Module 3: ADME 多參數雷達圖</h3>
+              <select id="adme-selector" class="select-input"></select>
+            </div>
+            <canvas id="adme-radar" width="380" height="300"></canvas>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Module 3: 溶解度 (ESOL LogS / mg·mL⁻¹) & CYP450 / 毒性篩選表</h3>
+          <div class="table-wrap">
+            <table id="adme-table">
+              <thead>
+                <tr><th>Mol ID</th><th>MW</th><th>LogP</th><th>TPSA</th><th>ESOL LogS</th><th>Sol (mg/mL)</th><th>Class</th><th>HIA</th><th>hERG</th><th>CYP3A4</th><th>ADME Score</th><th>Status</th></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 4: MD & Free Energy -->
+      <div id="tab-md-fep" class="tab-panel">
+        <div class="grid-2-wide">
+          <div class="card">
+            <div class="card-head">
+              <h3>Module 4: OpenMM MD 軌跡分析</h3>
+              <div class="head-actions">
+                <select id="md-selector" class="select-input"></select>
+                <select id="md-metric-mode" class="select-input" title="切換軌跡指標">
+                  <option value="rmsd">RMSD (Å)</option>
+                  <option value="energy">Potential Energy (kcal/mol)</option>
+                </select>
+              </div>
+            </div>
+            <canvas id="md-chart" width="520" height="280"></canvas>
+            <div id="md-metrics" class="metrics-strip"></div>
+          </div>
+          <div class="card">
+            <h3>Module 5: 結合自由能能量拆解 & 雙向熱點殘基</h3>
+            <canvas id="fep-chart" width="520" height="280"></canvas>
+            <div id="fep-metrics" class="metrics-strip"></div>
+          </div>
+        </div>
+
+        <!-- MD 3D 軌跡動畫播放器 -->
+        <div id="md-trajectory-card" class="card">
+          <div class="card-head">
+            <div class="head-title-group">
+              <h3>MD 3D 軌跡動畫播放器</h3>
+              <span id="md-traj-status" class="muted-label">選取已完成 MD 模擬的分子後可播放多幀動態構型軌跡</span>
+            </div>
+            <div class="head-actions">
+              <button id="btn-md-traj-play" type="button" class="btn-primary btn-xs" disabled>▶ 播放</button>
+              <span id="md-traj-frame-label" class="job-pct-badge">Frame 0 / 0</span>
+            </div>
+          </div>
+          <div class="md-traj-controls">
+            <input id="md-traj-slider" type="range" min="0" max="0" value="0" disabled />
+          </div>
+          <div id="md-traj-3dmol" class="viewer-3dmol md-traj-viewer hidden"></div>
+          <div id="md-traj-empty" class="empty-placeholder">目前選取的 MD 結果無 3D 軌跡幀資料（`trajectory_pdb`）。請先執行完整管線或載入支援軌跡輸出的實驗。</div>
+        </div>
+      </div>
+
+      <!-- Tab 5: Deployment Scripts -->
+      <div id="tab-scripts" class="tab-panel">
+        <div class="card">
+          <h3>Docker / WSL2 Worker 指令</h3>
+          <pre id="script-docker" class="code-block"></pre>
+        </div>
+        <div class="card">
+          <h3>OpenMM 顯式溶劑 MD 腳本 (run_openmm.py)</h3>
+          <pre id="script-openmm" class="code-block"></pre>
+        </div>
+        <div class="card">
+          <h3>Remote HPC Slurm GPU 批次腳本</h3>
+          <pre id="script-slurm" class="code-block"></pre>
+        </div>
+      </div>
+
+      <!-- Tab 6: Blind Pocket Detection & 3D Pharmacophore -->
+      <div id="tab-pocket-pharma" class="tab-panel">
+        <div class="card">
+          <div class="card-head">
+            <h3>自動結合口袋偵測 (Blind Pocket Detection)</h3>
+            <div class="head-actions">
+              <button id="btn-clear-pocket-pdb" type="button" class="btn-secondary btn-xs">清除自訂 PDB</button>
+              <button id="btn-detect-pockets" type="button" class="btn-primary">偵測 Top-K 結合口袋</button>
+            </div>
+          </div>
+          <div class="grid-3">
+            <label class="field">
+              <span>目標 PDB ID（內建靶點或自訂蛋白名稱）</span>
+              <input id="pocket-pdb-id" type="text" value="6OIM" placeholder="例如 6OIM / 4I24 或自訂名稱 MY_TARGET" />
+            </label>
+            <label class="field">
+              <span>Top-K 凹腔數量 (1–10)</span>
+              <input id="pocket-top-k" type="number" min="1" max="10" value="5" />
+            </label>
+            <label class="field">
+              <span>或上傳自訂 .pdb 檔案（自動存入後端靶點庫）</span>
+              <input id="pocket-pdb-file" type="file" accept=".pdb,.ent,.txt" />
+            </label>
+          </div>
+          <label class="field">
+            <span>自訂 PDB 內容（選填；偵測或套用口袋時將自動上傳儲存並同步左側 PDB ID 供 5 階段對接）</span>
+            <textarea id="pocket-pdb-content" rows="3" placeholder="可貼上 PDB ATOM 座標文字，或使用上方檔案上傳..."></textarea>
+          </label>
+          <div id="pocket-summary" class="metrics-strip"></div>
+          <div class="table-wrap" style="margin-top: 10px;">
+            <table id="pocket-table">
+              <thead>
+                <tr>
+                  <th>Pocket ID</th>
+                  <th>中心座標 (x, y, z Å)</th>
+                  <th>體積 (Å³)</th>
+                  <th>成藥性 (Druggability)</th>
+                  <th>疏水 / 極性</th>
+                  <th>親核殘基 (CYS/SER/LYS)</th>
+                  <th>口袋殘基數</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td colspan="8" class="muted-label">點擊「偵測 Top-K 結合口袋」執行 3D 凹腔網格探測。</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>3D 藥效團擷取與候選比對 (3D Pharmacophore)</h3>
+            <div class="head-actions">
+              <button id="btn-pharma-use-seed" type="button" class="btn-secondary btn-xs">帶入左側 Seed SMILES</button>
+              <button id="btn-pharma-load-pipeline" type="button" class="btn-secondary btn-xs">載入管線候選分子</button>
+              <button id="btn-receptor-pharma" type="button" class="btn-secondary btn-xs">從蛋白質口袋反推受體藥效團</button>
+              <button id="btn-run-pharma" type="button" class="btn-primary">擷取 3D 藥效團 &amp; 比對</button>
+            </div>
+          </div>
+          <div class="grid-2-wide">
+            <label class="field">
+              <span>參考配體 SMILES（建立 3D 藥效團模型）</span>
+              <input id="pharma-ref-smiles" type="text" value="C=CC(=O)N1CCN(c2nc(=O)n3cc(C)c(c4c(O)cccc4)cc3n2)CC1" />
+            </label>
+            <label class="field">
+              <span>最低 Fit Score 門檻 (0.0–1.0)</span>
+              <input id="pharma-min-fit" type="number" step="0.05" min="0" max="1" value="0.4" />
+            </label>
+          </div>
+          <label class="field">
+            <span>候選分子清單（每行一筆，格式：<code>MOL_ID,SMILES</code> 或純 <code>SMILES</code>）</span>
+            <textarea id="pharma-candidates" rows="3" placeholder="CAND-1,C=CC(=O)N1CCN(c2nc(=O)n3cc(C)c(c4c(O)cccc4)cc3n2)CC1"></textarea>
+          </label>
+          <div id="pharma-feature-counts" class="pharma-grid"></div>
+          <div id="pharma-dist-summary" class="metrics-strip"></div>
+          <div class="table-wrap" style="margin-top: 10px;">
+            <table id="pharma-table">
+              <thead>
+                <tr>
+                  <th>Rank</th>
+                  <th>Mol ID</th>
+                  <th>Fit Score</th>
+                  <th>特徵覆蓋率</th>
+                  <th>3D 距離相似</th>
+                  <th>2D 指紋相似</th>
+                  <th>匹配特徵</th>
+                  <th>狀態</th>
+                  <th>SMILES</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td colspan="9" class="muted-label">點擊「擷取 3D 藥效團 &amp; 比對」查看 3D 藥效團特徵與候選分子排名。</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- 受體互補藥效團結果區 -->
+          <div id="receptor-pharma-panel" class="receptor-pharma-panel hidden">
+            <div class="card-head" style="margin-top: 14px;">
+              <h4>蛋白質口袋反推受體互補藥效團 (Receptor-Based Pharmacophore)</h4>
+              <span id="receptor-pharma-meta" class="muted-label"></span>
+            </div>
+            <div id="receptor-pharma-counts" class="pharma-grid"></div>
+            <div class="table-wrap" style="margin-top: 10px;">
+              <table id="receptor-pharma-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>互補藥效團類型</th>
+                    <th>受體殘基</th>
+                    <th>受體原子</th>
+                    <th>空間座標 (x, y, z Å)</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 7: Compound Library Virtual Screening -->
+      <div id="tab-virtual-screen" class="tab-panel">
+        <div class="card">
+          <div class="card-head">
+            <h3>化合物庫虛擬篩選 (SDF / CSV / SMI Virtual Screening)</h3>
+            <div class="head-actions">
+              <button id="btn-vs-load-sample" type="button" class="btn-secondary">載入內建範例化合物庫</button>
+              <button id="btn-run-vs" type="button" class="btn-primary">執行化合物庫虛擬篩選</button>
+            </div>
+          </div>
+
+          <!-- 非同步虛擬篩選進度面板 -->
+          <div id="vs-progress-panel" class="job-progress-panel hidden" role="status" aria-live="polite" style="margin-bottom: 10px;">
+            <div class="job-progress-head">
+              <div class="job-progress-title">
+                <span class="job-spinner" aria-hidden="true"></span>
+                <strong id="vs-stage-label">準備啟動虛擬篩選...</strong>
+                <span id="vs-message-text" class="muted-label">已排入運算佇列</span>
+              </div>
+              <div class="job-progress-actions">
+                <span id="vs-progress-pct" class="job-pct-badge">0%</span>
+                <button id="btn-cancel-vs-job" type="button" class="btn-danger btn-xs">取消篩選</button>
+              </div>
+            </div>
+            <div class="job-progress-track">
+              <div id="vs-progress-fill" class="job-progress-fill" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <div class="grid-3">
+            <label class="field">
+              <span>上傳化合物庫檔案 (.sdf / .csv / .smi)</span>
+              <input id="vs-file-input" type="file" accept=".sdf,.csv,.smi,.txt" />
+            </label>
+            <label class="field">
+              <span>檔案格式</span>
+              <select id="vs-format" class="select-input">
+                <option value="csv">CSV (mol_id,smiles)</option>
+                <option value="sdf">SDF (3D/2D MolBlock)</option>
+                <option value="smi">SMI (SMILES ID)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Top-K 對接數量 (1–20)</span>
+              <input id="vs-dock-top-k" type="number" min="1" max="20" value="5" />
+            </label>
+          </div>
+          <div class="grid-3">
+            <label class="field">
+              <span>最低 ADME 分數 (0–100)</span>
+              <input id="vs-min-adme" type="number" min="0" max="100" value="40" />
+            </label>
+            <label class="field">
+              <span>最低 ESOL LogS</span>
+              <input id="vs-min-esol" type="number" step="0.5" min="-12" max="2" value="-6.5" />
+            </label>
+            <label class="field">
+              <span>最大 Lipinski 違規數 (0–4)</span>
+              <input id="vs-max-lipinski" type="number" min="0" max="4" value="1" />
+            </label>
+          </div>
+          <label class="field">
+            <span>參考 3D 藥效團 SMILES（選填；留空則跳過藥效團過濾）</span>
+            <input id="vs-pharma-smiles" type="text" placeholder="選填：輸入參考活性分子 SMILES 以啟用 3D 藥效團篩選" />
+          </label>
+          <label class="field">
+            <span>化合物庫內容預覽 / 編輯</span>
+            <textarea id="vs-library-text" rows="5" placeholder="點擊「載入內建範例化合物庫」或上傳 .sdf / .csv / .smi 檔案..."></textarea>
+          </label>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div class="head-title-group">
+              <h3>虛擬篩選漏斗統計與命中排序 (Virtual Screening Hits)</h3>
+              <span id="vs-meta-label" class="muted-label"></span>
+            </div>
+            <div class="head-actions">
+              <button id="btn-vs-export-csv" type="button" class="btn-secondary btn-xs" disabled>⬇ 匯出 CSV 命中表</button>
+              <button id="btn-vs-export-sdf" type="button" class="btn-secondary btn-xs" disabled>⬇ 匯出 SDF/PDB 構型</button>
+            </div>
+          </div>
+          <div id="vs-funnel-grid" class="vs-funnel-grid">
+            <div class="funnel-step"><span class="step-num">1. 匯入化合物</span><strong id="vs-kpi-input">-</strong><small>Parsed Library</small></div>
+            <div class="funnel-step"><span class="step-num">2. ADME / ESOL 通過</span><strong id="vs-kpi-adme">-</strong><small>Lipinski + LogS</small></div>
+            <div class="funnel-step"><span class="step-num">3. 藥效團篩選</span><strong id="vs-kpi-pharma">-</strong><small>3D Pharmacophore</small></div>
+            <div class="funnel-step"><span class="step-num">4. Top-K 對接命中</span><strong id="vs-kpi-docked">-</strong><small>Docked Hits</small></div>
+          </div>
+          <div id="vs-error-alert" class="vs-error-alert hidden" role="status"></div>
+          <div class="table-wrap">
+            <table id="vs-hits-table">
+              <thead>
+                <tr>
+                  <th>Rank</th>
+                  <th>Mol ID</th>
+                  <th>對接分數 (kcal/mol)</th>
+                  <th>ADME Score</th>
+                  <th>ESOL LogS</th>
+                  <th>藥效團 Fit</th>
+                  <th>Lipinski</th>
+                  <th>綜合分數</th>
+                  <th>SMILES</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td colspan="9" class="muted-label">尚未執行化合物庫虛擬篩選。</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Active / Decoy 富集分析面板 -->
+        <div id="vs-enrichment-card" class="card">
+          <div class="card-head">
+            <div class="head-title-group">
+              <h3>Active / Decoy 富集分析 (ROC / AUC / Enrichment Factor)</h3>
+              <span class="muted-label">輸入已知活性化合物 ID，評估當前虛擬篩選排序之早期富集能力</span>
+            </div>
+            <div class="head-actions">
+              <button id="btn-vs-pick-top-actives" type="button" class="btn-secondary btn-xs">帶入 Top-3 為範例 Active</button>
+              <button id="btn-run-enrichment" type="button" class="btn-primary btn-xs">計算 ROC / AUC / EF</button>
+            </div>
+          </div>
+          <div class="grid-2-wide">
+            <div>
+              <label class="field">
+                <span>已知活性分子 ID 清單（逗號、空白或換行分隔）</span>
+                <textarea id="vs-active-ids" rows="3" placeholder="例如：VS-001, VS-002, VS-004"></textarea>
+              </label>
+              <div id="vs-enrichment-metrics" class="metrics-strip"></div>
+            </div>
+            <div>
+              <canvas id="vs-roc-canvas" width="440" height="260"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 8: Biologics & Antibody Developability -->
+      <div id="tab-biologics" class="tab-panel">
+        <div class="card">
+          <div class="card-head">
+            <h3>生物製劑 / 抗體可開發性評估 (Biologics Developability)</h3>
+            <div class="head-actions">
+              <button id="btn-bio-sample-vh" type="button" class="btn-secondary btn-xs">載入範例抗體重鏈 (VH)</button>
+              <button id="btn-bio-sample-vl" type="button" class="btn-secondary btn-xs">載入範例抗體輕鏈 (VL)</button>
+              <button id="btn-bio-sample-pair" type="button" class="btn-secondary btn-xs">載入 Trastuzumab VH+VL 雙鏈範例</button>
+              <button id="btn-run-biologics" type="button" class="btn-primary">執行可開發性分析</button>
+            </div>
+          </div>
+          <div class="grid-2-wide">
+            <label class="field">
+              <span>分子 / 抗體鏈名稱</span>
+              <input id="bio-name" type="text" value="Trastuzumab-VH" />
+            </label>
+            <div class="field">
+              <span>分子類型選項</span>
+              <div class="checkbox-row" style="margin-top: 6px;">
+                <label><input type="checkbox" id="bio-is-antibody" checked /> 抗體 / CDR 區域強化分析</label>
+              </div>
+            </div>
+          </div>
+          <div class="grid-2-equal">
+            <label class="field">
+              <span>主序列 / 重鏈序列 (VH / Heavy Chain 或一般蛋白 FASTA)</span>
+              <textarea id="bio-sequence" rows="4" placeholder="貼上蛋白質或抗體重鏈胺基酸序列，或點擊上方按鈕載入範例..."></textarea>
+            </label>
+            <label class="field">
+              <span>輕鏈序列 (VL / Light Chain，選填 — 雙鏈抗體 Fv 合併評估)</span>
+              <textarea id="bio-light-sequence" rows="4" placeholder="選填：貼上抗體輕鏈 (VL) 序列以啟用 VH+VL 雙鏈 Fv 計算與 CDR-L1~L3 標記..."></textarea>
+            </label>
+          </div>
+          <label class="field">
+            <span>選填 3D 抗體/蛋白 PDB 結構（貼上或上傳，計算 SASA 加權 SAP 分數 <code>sasa_weighted_sap_score</code>）</span>
+            <textarea id="bio-pdb-content" rows="2" placeholder="選填：貼上抗體 Fab/Fv 的 PDB ATOM 座標文字以啟用 3D rSASA 加權疏水聚集評分..."></textarea>
+          </label>
+        </div>
+
+        <div class="bio-kpi-grid" id="bio-kpi-grid">
+          <div class="funnel-step"><span class="step-num">序列長度</span><strong id="bio-kpi-len">-</strong><small>Residues (aa)</small></div>
+          <div class="funnel-step"><span class="step-num">分子量 (MW)</span><strong id="bio-kpi-mw">-</strong><small>kDa</small></div>
+          <div class="funnel-step"><span class="step-num">等電點 (pI)</span><strong id="bio-kpi-pi">-</strong><small>Isoelectric Point</small></div>
+          <div class="funnel-step"><span class="step-num">pH 7.4 淨電荷</span><strong id="bio-kpi-charge">-</strong><small>Net Charge</small></div>
+          <div class="funnel-step"><span class="step-num">GRAVY 疏水性</span><strong id="bio-kpi-gravy">-</strong><small>Hydropathy</small></div>
+          <div class="funnel-step"><span class="step-num">可開發性評分</span><strong id="bio-kpi-score">-</strong><small>Developability /100</small></div>
+        </div>
+        <div id="bio-chain-summary" class="metrics-strip hidden" style="margin-top: 0; margin-bottom: 12px;"></div>
+
+        <div class="grid-2-wide">
+          <div class="card">
+            <h3>7-mer 疏水聚集風險曲線 (Aggregation Profile)</h3>
+            <canvas id="bio-agg-chart" width="540" height="250"></canvas>
+            <div id="bio-agg-metrics" class="metrics-strip"></div>
+          </div>
+          <div class="card">
+            <h3>工程突變與可開發性優化建議</h3>
+            <div id="bio-recommendations" class="bio-rec-list">
+              <div class="muted-label">執行分析後將顯示 PTM 消除突變與疏水斑塊優化建議。</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>PTM 化學降解熱點表（去醯胺化 / 異構化 / 糖基化 / 氧化）</h3>
+            <span id="bio-ptm-count" class="muted-label"></span>
+          </div>
+          <div class="table-wrap">
+            <table id="bio-ptm-table">
+              <thead>
+                <tr>
+                  <th>位置 (Pos)</th>
+                  <th>鏈 / 區域</th>
+                  <th>基序 (Motif)</th>
+                  <th>PTM 類型</th>
+                  <th>風險等級</th>
+                  <th>說明與工程建議</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td colspan="7" class="muted-label">尚未執行生物製劑序列分析。</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 點突變工程模擬與 WT vs. Mutant 對比卡片 -->
+        <div class="card">
+          <div class="card-head">
+            <div class="head-title-group">
+              <h3>點突變工程模擬與 WT vs. Mutant 對比</h3>
+              <span class="muted-label">可從上方 PTM 熱點表點擊「加入突變清單」，或直接輸入突變如 H:N54Q, N55Q, L:D32E</span>
+            </div>
+            <div class="head-actions">
+              <button id="btn-clear-bio-mut" type="button" class="btn-secondary btn-xs">清空突變</button>
+              <button id="btn-run-bio-mutate" type="button" class="btn-primary btn-xs">執行突變前後對比</button>
+            </div>
+          </div>
+          <label class="field">
+            <span>突變列表 (逗號分隔，支援 <code>N54Q</code> / <code>H:N54Q</code> / <code>L:D32E</code>)</span>
+            <input id="bio-mutations-input" type="text" placeholder="例如：H:N54Q, H:D102E" />
+          </label>
+          <div id="bio-mutate-compare" class="muted-label">輸入突變列表並點擊「執行突變前後對比」，檢視 Wild-Type 與 Mutant 的開發性分數、ΔpI、ΔGRAVY 及消除/新增之 PTM 熱點。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right AI Copilot -->
+    <aside class="copilot">
+      <div class="card copilot-card">
+        <div class="copilot-head">
+          <h2>AI 科學助手</h2>
+          <div class="copilot-head-right">
+            <span id="llm-status-badge" class="cap-tag">偵測中...</span>
+            <button id="btn-clear-chat" type="button" class="btn-secondary btn-xs" title="清除多輪對話記憶">清除</button>
+          </div>
+        </div>
+        <div class="llm-bar">
+          <select id="llm-provider-select" class="select-input" title="選擇 LLM 引擎">
+            <option value="auto">自動 (Claude / Local LLM)</option>
+            <option value="local">Local LLM (Ollama / 本機)</option>
+            <option value="anthropic">Anthropic Claude (雲端)</option>
+            <option value="rule">離線規則模式</option>
+          </select>
+          <select id="local-model-select" class="select-input" title="選擇 Local LLM 模型">
+            <option value="">自動選擇本機模型</option>
+          </select>
+        </div>
+        <div id="chat-log" class="chat-log">
+          <div class="msg bot">您好！我是藥物開發科學協作 Agent（支援 Anthropic Claude 與本機 Ollama Local LLM，具備多輪上下文對話記憶）。您可以直接用自然語言指令執行骨架設計、ADME 篩選、CovDocker/AutoDock 對接、OpenMM MD 與 OpenFE 自由能計算，或針對當前篩選結果進行 SAR 問答。</div>
+        </div>
+        <div class="chat-quick">
+          <button type="button" class="chip" data-prompt="針對 KRAS G12C 設計具有丙烯醯胺彈頭的共價抑制劑，執行完整 5 階段對接與自由能計算">KRAS G12C 共價管線</button>
+          <button type="button" class="chip" data-prompt="針對 EGFR T790M 執行 CYS797 共價與非共價對接比較">EGFR T790M 分析</button>
+        </div>
+        <form id="chat-form" class="chat-form">
+          <input id="chat-input" type="text" placeholder="輸入科學指令或詢問 SAR..." required />
+          <button type="submit" class="btn-primary">送出</button>
+        </form>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Access Token Modal (shown when WEBUI_ACCESS_TOKEN is configured) -->
+  <div id="auth-modal" class="auth-modal hidden">
+    <div class="auth-card">
+      <h3>遠端存取驗證</h3>
+      <p class="auth-desc">本平台已啟用存取密碼保護，請輸入 Access Token 以繼續使用：</p>
+      <form id="auth-form">
+        <input id="auth-token-input" type="password" placeholder="輸入 WEBUI_ACCESS_TOKEN..." required />
+        <div id="auth-error" class="auth-error"></div>
+        <button type="submit" class="btn-primary">解鎖進入平台</button>
+      </form>
+    </div>
+  </div>
+
+  <script src="https://3dmol.org/build/3Dmol-min.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

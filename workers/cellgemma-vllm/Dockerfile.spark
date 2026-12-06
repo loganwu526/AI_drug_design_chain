@@ -1,0 +1,29 @@
+# DGX Spark (ARM64 Grace-Blackwell GB10 sm_121, 128GB Unified Memory)
+FROM nvcr.io/nvidia/vllm:25.02-py3
+
+WORKDIR /app
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    TORCH_CUDA_ARCH_LIST="12.1" \
+    CUDA_ARCH="sm_121" \
+    PRECISION="bf16" \
+    GPU_MEMORY_UTILIZATION="0.18" \
+    MAX_MODEL_LEN="8192" \
+    FORBID_OFFLOAD_MODEL="1" \
+    DISABLE_CHAT_TEMPLATE="1" \
+    HF_HUB_OFFLINE="1" \
+    TRANSFORMERS_OFFLINE="1" \
+    HF_DATASETS_OFFLINE="1" \
+    PIP_NO_INDEX="1"
+
+RUN pip install --no-cache-dir fastapi uvicorn[standard] pydantic httpx
+
+COPY expression_decoder.py /app/expression_decoder.py
+COPY mock_server.py /app/mock_server.py
+COPY server.py /app/server.py
+
+# Note: Explicitly NO --offload_model / --cpu-offload-gb on unified-memory DGX Spark.
+# Upstream vLLM engine flags: --dtype bfloat16 --gpu-memory-utilization 0.18 --max-model-len 8192
+EXPOSE 8000
+CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8000"]

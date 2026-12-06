@@ -1,0 +1,147 @@
+x-offline-env: &offline-env
+  HF_HUB_OFFLINE: "1"
+  TRANSFORMERS_OFFLINE: "1"
+  HF_DATASETS_OFFLINE: "1"
+  PIP_NO_INDEX: "1"
+
+services:
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    container_name: chain-docker-proxy
+    environment:
+      CONTAINERS: "1"
+      POST: "1"
+      INFO: "1"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - internal_net
+
+  orchestrator-api:
+    environment:
+      HARDWARE_PROFILE: "rtx16g"
+      EXECUTION_BACKEND: "http_workers"
+      CELERY_CONCURRENCY: "1"
+      RTX16G_MIN_FREE_VRAM_GB: "${RTX16G_MIN_FREE_VRAM_GB:-10.5}"
+      DOCKER_HOST: "tcp://docker-socket-proxy:2375"
+    depends_on:
+      - docker-socket-proxy
+
+  cellgemma-vllm:
+    build:
+      context: ../workers/cellgemma-vllm
+      dockerfile: Dockerfile.rtx16g
+    container_name: chain-cellgemma-rtx16g
+    labels:
+      chain.gpu.managed: "true"
+    environment:
+      <<: *offline-env
+      PORT: "8000"
+      MODEL_NAME: "google/cellgemma-e4b"
+      QUANTIZATION: "4bit"
+      GPU_MEMORY_UTILIZATION: "0.75"
+      MAX_MODEL_LEN: "8192"
+      DISABLE_CHAT_TEMPLATE: "1"
+    volumes:
+      - ${REFDATA_DIR:-/data/refdata}:/data/refdata:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    networks:
+      - internal_net
+
+  boltz2-worker:
+    build:
+      context: ../workers/boltz2-worker
+      dockerfile: Dockerfile.rtx16g
+    container_name: chain-boltz2-rtx16g
+    labels:
+      chain.gpu.managed: "true"
+    environment:
+      <<: *offline-env
+      PORT: "8001"
+      BATCH_SIZE: "1"
+      MAX_TOKENS: "512"
+      RECYCLING_STEPS: "2"
+      DISABLE_MSA_SERVER: "1"
+    volumes:
+      - ${REFDATA_DIR:-/data/refdata}:/data/refdata:ro
+      - ${PIPELINE_DIR:-/data/pipeline}:/data/pipeline:rw
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    networks:
+      - internal_net
+
+  unidock-worker:
+    build:
+      context: ../workers/unidock-worker
+      dockerfile: Dockerfile.rtx16g
+    container_name: chain-unidock-rtx16g
+    labels:
+      chain.gpu.managed: "true"
+    environment:
+      <<: *offline-env
+      PORT: "8002"
+      MAX_BATCH_SIZE: "2000"
+      SEARCH_MODE: "fast"
+    volumes:
+      - ${REFDATA_DIR:-/data/refdata}:/data/refdata:ro
+      - ${PIPELINE_DIR:-/data/pipeline}:/data/pipeline:rw
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    networks:
+      - internal_net
+
+  admet-txgemma-worker:
+    build:
+      context: ../workers/admet-txgemma-worker
+      dockerfile: Dockerfile.rtx16g
+    container_name: chain-admet-txgemma-rtx16g
+    labels:
+      chain.gpu.managed: "true"
+    environment:
+      <<: *offline-env
+      PORT: "8003"
+      TXGEMMA_MODEL: "txgemma-2b"
+      QUANTIZATION: "4bit"
+    volumes:
+      - ${REFDATA_DIR:-/data/refdata}:/data/refdata:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    networks:
+      - internal_net
+
+  aizynth-worker:
+    build:
+      context: ../workers/aizynth-worker
+      dockerfile: Dockerfile
+    container_name: chain-aizynth-rtx16g
+    environment:
+      <<: *offline-env
+      PORT: "8004"
+      CPU_WORKERS: "4"
+      MAX_TRANSFORMS: "5"
+      TIME_LIMIT_SEC: "60"
+    volumes:
+      - ${REFDATA_DIR:-/data/refdata}:/data/refdata:ro
+    networks:
+      - internal_net

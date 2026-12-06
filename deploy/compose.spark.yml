@@ -1,0 +1,130 @@
+x-offline-env: &offline-env
+  HF_HUB_OFFLINE: "1"
+  TRANSFORMERS_OFFLINE: "1"
+  HF_DATASETS_OFFLINE: "1"
+  PIP_NO_INDEX: "1"
+
+x-spark-cuda-env: &spark-cuda-env
+  <<: *offline-env
+  TORCH_CUDA_ARCH_LIST: "12.1"
+  CUDA_ARCH: "sm_121"
+  CUDA_HOME: "/usr/local/cuda-12.9"
+  FORBID_OFFLOAD_MODEL: "1"
+  MEMORY_GUARD_GB: "95"
+
+services:
+  orchestrator-api:
+    environment:
+      HARDWARE_PROFILE: "spark"
+      EXECUTION_BACKEND: "http_workers"
+      CELERY_CONCURRENCY: "4"
+      MEMORY_GUARD_GB: "95"
+      FORBID_OFFLOAD_MODEL: "1"
+
+  cellgemma-vllm:
+    build:
+      context: ../workers/cellgemma-vllm
+      dockerfile: Dockerfile.spark
+    container_name: chain-cellgemma-spark
+    environment:
+      <<: *spark-cuda-env
+      PORT: "8000"
+      MODEL_NAME: "google/cellgemma-e4b"
+      PRECISION: "bf16"
+      GPU_MEMORY_UTILIZATION: "0.18"
+      DISABLE_CHAT_TEMPLATE: "1"
+    volumes:
+      - ${REFDATA_DIR:-/data/refdata}:/data/refdata:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks:
+      - internal_net
+
+  boltz2-worker:
+    build:
+      context: ../workers/boltz2-worker
+      dockerfile: Dockerfile.spark
+    container_name: chain-boltz2-spark
+    environment:
+      <<: *spark-cuda-env
+      PORT: "8001"
+      PRECISION: "bf16"
+      DISABLE_MSA_SERVER: "1"
+      OFFLOAD_MODEL: "false"
+    volumes:
+      - ${REFDATA_DIR:-/data/refdata}:/data/refdata:ro
+      - ${PIPELINE_DIR:-/data/pipeline}:/data/pipeline:rw
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks:
+      - internal_net
+
+  unidock-worker:
+    build:
+      context: ../workers/unidock-worker
+      dockerfile: Dockerfile.spark
+    container_name: chain-unidock-spark
+    environment:
+      <<: *spark-cuda-env
+      PORT: "8002"
+      MAX_BATCH_SIZE: "10000"
+    volumes:
+      - ${REFDATA_DIR:-/data/refdata}:/data/refdata:ro
+      - ${PIPELINE_DIR:-/data/pipeline}:/data/pipeline:rw
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks:
+      - internal_net
+
+  admet-txgemma-worker:
+    build:
+      context: ../workers/admet-txgemma-worker
+      dockerfile: Dockerfile.spark
+    container_name: chain-admet-txgemma-spark
+    environment:
+      <<: *spark-cuda-env
+      PORT: "8003"
+      TXGEMMA_MODEL: "txgemma-9b"
+      PRECISION: "bf16"
+    volumes:
+      - ${REFDATA_DIR:-/data/refdata}:/data/refdata:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    networks:
+      - internal_net
+
+  aizynth-worker:
+    build:
+      context: ../workers/aizynth-worker
+      dockerfile: Dockerfile
+    container_name: chain-aizynth-spark
+    environment:
+      <<: *offline-env
+      PORT: "8004"
+      CPU_WORKERS: "12"
+      MAX_TRANSFORMS: "5"
+      TIME_LIMIT_SEC: "60"
+    volumes:
+      - ${REFDATA_DIR:-/data/refdata}:/data/refdata:ro
+    networks:
+      - internal_net

@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>台灣健保常見藥物交互作用知識圖譜 & GraphRAG 臨床藥師 AI 系統</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+  <!-- vis-network CDN with graceful automatic fallback to built-in interactive canvas engine if offline -->
+  <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">⚕️</div>
+      <div>
+        <h1>台灣健保常見藥物交互作用知識圖譜 &amp; GraphRAG 臨床藥師 AI</h1>
+        <p class="subtitle">Taiwan NHI Common Drugs Knowledge Graph (Neo4j Cypher + Multi-Hop GraphRAG + Local Ollama)</p>
+      </div>
+    </div>
+
+    <div class="topbar-status">
+      <div class="stat-chips" id="graphStatChips">
+        <span class="stat-chip">藥品 <strong id="statDrugs">--</strong></span>
+        <span class="stat-chip">交互作用 <strong id="statDDI">--</strong></span>
+        <span class="stat-chip">酵素/轉運體 <strong id="statEnzymes">--</strong></span>
+      </div>
+
+      <button type="button" class="status-pill disconnected" id="neo4jStatusPill" title="點擊管理 Neo4j 連線與同步">
+        <span class="dot"></span>
+        <span id="neo4jStatusText">Neo4j: 檢查中...</span>
+      </button>
+
+      <div class="ollama-control">
+        <span class="status-pill disconnected" id="ollamaStatusPill" title="Local Ollama 狀態">
+          <span class="dot"></span>
+          <span id="ollamaStatusText">Ollama: 檢查中...</span>
+        </span>
+        <select id="ollamaModelSelect" class="model-select" title="選擇 Local Ollama 模型">
+          <option value="qwen2.5:7b">qwen2.5:7b</option>
+        </select>
+      </div>
+
+      <button type="button" class="status-pill" id="shareUrlBtn" title="取得區網分享網址供其他使用者開啟">
+        🔗 分享給其他使用者
+      </button>
+    </div>
+  </header>
+
+  <!-- Share Modal for LAN / Multi-user Access -->
+  <div class="modal-backdrop hidden" id="shareModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>🌐 分享 WebUI 給其他使用者</h3>
+        <button type="button" class="btn-ghost btn-xs" id="closeShareModalBtn">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted">伺服器已開放區域網路存取，同一 Wi-Fi / 區網內的其他電腦、平板或手機可直接開啟下方網址使用：</p>
+        <div class="share-url-row">
+          <input type="text" id="shareUrlInput" readonly value="載入中..." />
+          <button type="button" class="btn-primary btn-sm" id="copyShareUrlBtn">複製網址</button>
+        </div>
+        <div class="share-note">
+          <strong>本機網址：</strong><code id="localUrlText">http://127.0.0.1:8000</code><br />
+          <span>若其他裝置無法連線，請確認 Windows 防火牆允許 Python / TCP Port 8000 連入。</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <main class="workspace">
+    <!-- Left Column: AI Pharmacist Chat, Prescription Checker, ETL & Neo4j Admin -->
+    <section class="panel left-panel">
+      <nav class="tab-bar" role="tablist">
+        <button type="button" class="tab-btn active" data-tab="chat">💬 AI 藥師對話</button>
+        <button type="button" class="tab-btn" data-tab="checker">💊 處方交互檢測</button>
+        <button type="button" class="tab-btn" data-tab="catalog">📖 健保藥典瀏覽</button>
+        <button type="button" class="tab-btn" data-tab="admin">🗄️ 資料與 Neo4j</button>
+      </nav>
+
+      <!-- TAB 1: GraphRAG AI Chatbot -->
+      <div class="tab-pane active" id="tab-chat">
+        <div class="quick-prompts">
+          <div class="quick-label">常見台灣門診臨床情境快選：</div>
+          <div class="quick-chips">
+            <button type="button" class="chip-btn" data-prompt="保栓通 (Clopidogrel) 可以跟胃藥百抑潰 (Omeprazole) 一起吃嗎？有安全的替代胃藥嗎？">保栓通 + 百抑潰胃藥</button>
+            <button type="button" class="chip-btn" data-prompt="長期吃可邁丁 (Warfarin)，最近頭痛或關節痛可以吃普拿疼還是克他服寧 (Diclofenac)？">可邁丁 + 止痛藥選擇</button>
+            <button type="button" class="chip-btn" data-prompt="確診新冠想開立倍拉維 (Paxlovid)，但平時有吃素果 (Simvastatin)、脈優 (Amlodipine) 和秋水仙素，安全嗎？">倍拉維 + 慢性病藥</button>
+            <button type="button" class="chip-btn" data-prompt="高齡患者同時服用得安穩 (Valsartan)、安達通 (Spironolactone) 與布洛芬 (Ibuprofen) 有什麼風險？">Triple Whammy 腎毒性</button>
+            <button type="button" class="chip-btn" data-prompt="心房顫動同時吃臟得樂 (Amiodarone) 跟隆我心 (Digoxin)，再加開羅理黴素會有什麼交互作用？">心律藥 + 抗生素</button>
+          </div>
+        </div>
+
+        <div class="chat-messages" id="chatMessages">
+          <div class="msg assistant">
+            <div class="msg-meta">
+              <span class="badge badge-info">GraphRAG 臨床藥師 AI</span>
+              <span class="meta-note">已載入台灣健保常見藥物知識圖譜</span>
+            </div>
+            <div class="msg-body">
+              <p>您好！我是結合 <strong>Neo4j 藥物交互作用知識圖譜</strong> 與 <strong>Multi-Hop GraphRAG</strong> 的台灣健保臨床藥師 AI 助手。</p>
+              <p>您可以直接輸入<strong>中文藥名、英文成分、台灣商品名（如：保栓通、可邁丁、立普妥、普拿疼）或健保代碼（如：AC22931100）</strong>，系統會自動執行 1-Hop 直接交互作用比對、2-Hop CYP450/P-gp 代謝推論，並找出安全的健保替代用藥。</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="chat-active-regimen hidden" id="chatActiveRegimenBar">
+          <span>📋 目前帶入處方：<strong id="chatActiveRegimenText"></strong></span>
+          <button type="button" class="btn-ghost btn-xs" id="clearChatBtn">🗑️ 新對話</button>
+        </div>
+
+        <form class="chat-input-bar" id="chatForm">
+          <textarea
+            id="chatInput"
+            rows="2"
+            placeholder="請輸入用藥問題，例如：長期吃保栓通可以搭配耐適恩或胃莫潰嗎？"
+            required
+          ></textarea>
+          <div class="chat-send-col">
+            <button type="submit" class="btn-primary" id="chatSendBtn">發送諮詢</button>
+            <button type="button" class="btn-ghost btn-xs" id="resetChatBtn" title="清除對話紀錄">新對話</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- TAB 2: Multi-Drug Prescription Checker -->
+      <div class="tab-pane" id="tab-checker">
+        <div class="checker-controls">
+          <div class="preset-row">
+            <span class="quick-label">常見多重用藥處方範例：</span>
+            <button type="button" class="chip-btn preset-btn" data-drugs="clopidogrel,aspirin,omeprazole">支架術後 + 胃藥</button>
+            <button type="button" class="chip-btn preset-btn" data-drugs="paxlovid,simvastatin,amlodipine,colchicine">COVID口服藥 + 三高痛風</button>
+            <button type="button" class="chip-btn preset-btn" data-drugs="valsartan,spironolactone,diclofenac">高血壓 + 消炎止痛</button>
+            <button type="button" class="chip-btn preset-btn" data-drugs="warfarin,amiodarone,ibuprofen">抗凝血 + 心律 + 止痛</button>
+          </div>
+
+          <div class="drug-search-box">
+            <input
+              type="text"
+              id="checkerDrugSearch"
+              placeholder="搜尋藥品加入處方：中文名、台灣商品名 (保栓通)、英文名或健保代碼..."
+              autocomplete="off"
+            />
+            <div class="search-dropdown hidden" id="checkerSearchDropdown"></div>
+          </div>
+
+          <div class="selected-drugs-wrap">
+            <div class="selected-header">
+              <span>目前處方清單 (<span id="selectedDrugCount">0</span> 項)</span>
+              <div class="selected-actions">
+                <button type="button" class="btn-ghost btn-sm" id="copyReportBtn" title="複製處方檢測報告">📋 複製報告</button>
+                <button type="button" class="btn-ghost btn-sm" id="clearCheckerBtn">清空</button>
+                <button type="button" class="btn-primary btn-sm" id="runCheckerBtn">🔍 執行交互作用檢測</button>
+              </div>
+            </div>
+            <div class="selected-pills" id="selectedDrugPills">
+              <span class="placeholder-hint">請從上方搜尋或選擇處方範例加入 2 種以上藥物</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="checker-results" id="checkerResults">
+          <div class="empty-state">
+            選擇 2 種或以上台灣健保藥物並點擊「執行交互作用檢測」，系統將以 Neo4j GraphRAG 檢查直接禁忌、2-Hop CYP450 代謝衝突、健保重複用藥及建議替代品項。
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: Taiwan NHI Drug Catalog -->
+      <div class="tab-pane" id="tab-catalog">
+        <div class="catalog-controls">
+          <input
+            type="text"
+            id="catalogSearchInput"
+            placeholder="🔎 搜尋健保藥典：中文名、台灣商品名 (如 拜瑞妥、保栓通)、英文成分、健保代碼或適應症..."
+          />
+          <div class="catalog-cats" id="catalogCategoryChips">
+            <button type="button" class="chip-btn active" data-cat="">全部</button>
+            <button type="button" class="chip-btn" data-cat="心血管">心血管/抗凝血</button>
+            <button type="button" class="chip-btn" data-cat="內分泌">糖尿病/內分泌</button>
+            <button type="button" class="chip-btn" data-cat="疼痛">止痛/消炎</button>
+            <button type="button" class="chip-btn" data-cat="消化">腸胃制酸</button>
+            <button type="button" class="chip-btn" data-cat="感染">抗生素/抗病毒</button>
+            <button type="button" class="chip-btn" data-cat="精神">精神/神經</button>
+            <button type="button" class="chip-btn" data-cat="風濕">痛風/泌尿/呼吸</button>
+          </div>
+        </div>
+        <div class="catalog-list" id="catalogList">
+          <div class="empty-state">載入台灣健保藥典中...</div>
+        </div>
+      </div>
+
+      <!-- TAB 4: ETL Import & Neo4j DB Admin -->
+      <div class="tab-pane" id="tab-admin">
+        <div class="admin-scroll">
+          <div class="admin-card">
+            <h3>📥 台灣健保 / TFDA 開放資料 CSV 匯入 (ETL)</h3>
+            <p class="muted">支援標準欄位：<code>健保代碼, 中文品名, 英文品名, 主成分, ATC_CODE, 藥理分類, 適應症, 交互作用警語</code></p>
+            <div class="etl-actions">
+              <button type="button" class="btn-primary btn-sm" id="importSampleCsvBtn">
+                ⚡ 一鍵匯入內建範例健保 CSV (含拜瑞妥、保衛康、恩排糖等)
+              </button>
+            </div>
+            <form id="csvUploadForm" class="upload-row">
+              <input type="file" id="csvFileInput" accept=".csv" />
+              <button type="submit" class="btn-secondary btn-sm">上傳並合併至知識圖譜</button>
+            </form>
+            <div id="etlResultBox" class="result-banner hidden"></div>
+          </div>
+
+          <div class="admin-card">
+            <h3>🗄️ Neo4j 5 資料庫連線與圖譜同步</h3>
+            <p class="muted">若本地尚未啟動 Neo4j，系統會自動透過內建同步網路圖譜引擎運作；啟動 Neo4j 後可隨時點擊連線與同步。</p>
+            <form id="neo4jConnectForm" class="neo4j-form">
+              <div class="form-grid">
+                <label>
+                  Bolt URI
+                  <input type="text" id="neo4jUri" value="bolt://localhost:7687" />
+                </label>
+                <label>
+                  Database
+                  <input type="text" id="neo4jDb" value="neo4j" />
+                </label>
+                <label>
+                  Username
+                  <input type="text" id="neo4jUser" value="neo4j" />
+                </label>
+                <label>
+                  Password
+                  <input type="password" id="neo4jPass" value="password123" />
+                </label>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn-primary btn-sm">🔌 連線並同步至 Neo4j</button>
+                <button type="button" class="btn-secondary btn-sm" id="syncNeo4jOnlyBtn">🔄 重新同步完整圖譜</button>
+              </div>
+            </form>
+            <div id="neo4jResultBox" class="result-banner hidden"></div>
+          </div>
+
+          <div class="admin-card">
+            <h3>📜 Docker Compose 與 Cypher Schema 參考</h3>
+            <div class="code-block-header">
+              <span>快速啟動本地 Neo4j 5 (Docker)</span>
+              <button type="button" class="btn-ghost btn-xs copy-btn" data-copy="docker compose up -d">複製指令</button>
+            </div>
+            <pre class="code-box">docker compose up -d</pre>
+
+            <div class="code-block-header">
+              <span>cypher/schema.cypher (約束與全文檢索索引)</span>
+              <button type="button" class="btn-ghost btn-xs copy-btn" id="copySchemaBtn">複製 Cypher</button>
+            </div>
+            <pre class="code-box" id="schemaCypherBox">載入中...</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Column: Interactive Knowledge Graph Canvas & Inspector -->
+    <section class="panel right-panel">
+      <div class="graph-toolbar">
+        <div class="graph-search-wrap">
+          <input type="text" id="graphSearchInput" placeholder="🔎 篩選圖譜藥品 (如: 保栓通, Warfarin, AC22931100)..." />
+        </div>
+
+        <div class="graph-filter-group">
+          <button type="button" class="view-toggle-btn active" id="viewModeFullBtn">完整圖譜</button>
+          <button type="button" class="view-toggle-btn" id="viewModeSubgraphBtn">檢索子圖</button>
+        </div>
+
+        <div class="graph-filter-group" id="severityFilterBtns">
+          <button type="button" class="sev-btn active" data-sev="ALL">全部</button>
+          <button type="button" class="sev-btn sev-contra" data-sev="CONTRAINDICATED">禁忌併用</button>
+          <button type="button" class="sev-btn sev-major" data-sev="MAJOR">嚴重</button>
+          <button type="button" class="sev-btn sev-moderate" data-sev="MODERATE">中度</button>
+        </div>
+      </div>
+
+      <div class="graph-legend-bar">
+        <div class="node-type-toggles" id="nodeTypeToggles">
+          <label class="legend-check"><input type="checkbox" value="Drug" checked /> <span class="swatch swatch-drug"></span> 藥品 (Drug)</label>
+          <label class="legend-check"><input type="checkbox" value="Enzyme" checked /> <span class="swatch swatch-enzyme"></span> 酵素/轉運體</label>
+          <label class="legend-check"><input type="checkbox" value="AdverseEvent" checked /> <span class="swatch swatch-ae"></span> 不良反應</label>
+          <label class="legend-check"><input type="checkbox" value="Condition" /> <span class="swatch swatch-cond"></span> 適應症</label>
+        </div>
+        <div class="graph-renderer-badge" id="rendererBadge">圖譜渲染器: 初始化中...</div>
+      </div>
+
+      <div class="graph-canvas-wrap">
+        <div id="graphCanvas"></div>
+        <div class="graph-floating-controls">
+          <button type="button" id="fitGraphBtn" title="置中並縮放至最適大小">⌖ 置中圖譜</button>
+        </div>
+      </div>
+
+      <div class="inspector-drawer" id="inspectorDrawer">
+        <div class="inspector-header">
+          <span id="inspectorTitle">📌 節點 / 交互作用詳情檢視器</span>
+          <span class="inspector-hint">點擊圖譜中的任一藥品節點或交互作用連線查看健保資訊與機轉</span>
+        </div>
+        <div class="inspector-body" id="inspectorBody">
+          <div class="inspector-placeholder">
+            目前顯示全部或篩選後之台灣健保藥物交互作用知識圖譜。點選節點可檢視健保代碼、商品名、ATC 分類與給付備註，亦可快速帶入處方檢測。
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

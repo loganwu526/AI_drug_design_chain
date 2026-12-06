@@ -1,0 +1,6 @@
+健保代碼,中文品名,英文品名,主成分,ATC_CODE,藥理分類,適應症,交互作用警語
+BC25314100,胰妥讚/佳糖維,Januvia,Sitagliptin,A10BH01,DPP-4抑制劑類降血糖藥,第2型糖尿病,"與磺醯尿素類(如Glimepiride)併用時須留意低血糖風險。"
+BC24621100,利伐沙班/拜瑞妥,Xarelto,Rivaroxaban,B01AF01,直接第Xa因子抑制劑(DOAC),非瓣膜性心房顫動預防中風;深層靜脈栓塞,"禁忌與強效CYP3A4及P-gp雙重抑制劑(如Paxlovid、Clarithromycin)併用，增加嚴重出血風險；避免併用NSAIDs(如Ibuprofen、Diclofenac)。"
+BC23912100,泮托拉唑/保衛康,Pantoloc,Pantoprazole,A02BC02,質子幫浦抑制劑(PPI),胃食道逆流;消化性潰瘍;預防NSAID潰瘍,"對CYP2C19抑制作用極微弱，常作為服用Clopidogrel(保栓通)患者之首選PPI胃藥替代方案。"
+AC58123100,美洛昔康/骨敏捷,Mobic,Meloxicam,M01AC06,非類固醇消炎止痛藥(NSAID),退化性關節炎;類風濕性關節炎,"與Warfarin、Apixaban、Aspirin併用會顯著增加消化道出血風險；與Valsartan、Lisinopril併用會增加急性腎損傷風險。"
+BC26901100,恩格列淨/恩排糖,Jardiance,Empagliflozin,A10BK03,SGLT2抑制劑類降血糖與護心腎藥,第2型糖尿病;心臟衰竭;慢性腎臟病,"與利尿劑併用須注意脫水與低血壓風險；單獨使用低血糖風險極低。"

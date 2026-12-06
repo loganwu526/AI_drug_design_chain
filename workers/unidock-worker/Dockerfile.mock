@@ -1,0 +1,12 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+RUN pip install --no-cache-dir fastapi uvicorn[standard] pydantic rdkit
+
+COPY mock_server.py /app/mock_server.py
+
+EXPOSE 8002
+CMD ["uvicorn", "mock_server:app", "--host", "0.0.0.0", "--port", "8002"]

@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: alphagenome2-studio
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    envVars:
+      - key: ALPHAGENOME_ENV
+        value: production
+      - key: ALPHAGENOME_PUBLIC_READONLY_CONFIG
+        value: "1"
+      - key: ALPHA_GENOME_DEFAULT_MODE
+        value: cloud_api
+      - key: GUEST_RATE_LIMIT_PER_MIN
+        value: "15"
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: ALPHA_GENOME_API_KEY
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+    # 如升級至 Render Starter 以上付費方案並需持久化 SQLite 資料，可取消以下註解：
+    # disk:
+    #   name: ag2-sqlite-data
+    #   mountPath: /app/backend/data
+    #   sizeGB: 1

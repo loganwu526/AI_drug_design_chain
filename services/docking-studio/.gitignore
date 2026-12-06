@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+bin/*.exe
+data/work/
+data/runs/
+.railway/
+*.log
